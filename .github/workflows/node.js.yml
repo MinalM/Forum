@@ -101,6 +101,12 @@ jobs:
         JWT_COOKIE_EXPIRE: 1
         NODE_ENV: development
 
+    - name: Run client unit tests
+      run: cd client && npm test
+
+    - name: Run client lint
+      run: cd client && npm run lint
+
     - name: Install MongoDB Shell
       run: |
         sudo apt-get update
