@@ -37,6 +37,45 @@ Two standing constraints for every item below:
   every new page/component gets the raw-CSS-source assertion used in
   `client/src/__tests__/mobileTouchTargets.test.js`.
 
+- [ ] **The `security` CI job is red again — root `npm audit` now reports 18
+  vulnerabilities (4 moderate, 6 high, 8 critical), unrelated to any code
+  change.** Discovered 2027-01-01 while getting PR #131 (the Node/CI-workflow
+  PR, itself unrelated to dependencies) green: `main`'s own tip (`796ec7d`)
+  passed `security` the last time CI ran on it, but re-running `npm audit` at
+  that exact commit today reports the same 18 vulnerabilities — newly
+  disclosed advisories against dependency versions that haven't changed,
+  not a regression from any PR. Confirmed via `npm run ci && npm audit` at
+  root: critical — `shell-quote` (via `concurrently`) and `proxy-addr`;
+  high — `nodemailer` (4 advisories, fix requires a major bump to
+  `nodemailer@11.4.1`); moderate — `qs` (a different advisory than the one
+  `#102`'s override already covers) and `semver` (ReDoS, several nested
+  copies). `cd client && npm audit --omit=dev` (the job's other audit
+  command) is red too — checked the same day: 4 high severity, all with a
+  fix available but none trivial — `axios` (prototype-polluted unsubscribe
+  + an `allowAbsoluteUrls` bypass), `dompurify` (7 advisories; used
+  directly on Markdown-rendered user content in
+  `client/src/utils/markdown.js`, so a real XSS-surface risk, not just
+  hygiene), `follow-redirects` (credential-header leakage on redirect, a
+  transitive dep), and `react-router` (6 advisories spanning DoS,
+  prototype pollution, XSS, open redirect and CSRF — the app's actual
+  router, `react-router@^8.3.0`). This blocks every PR's CI going forward
+  (the job fails regardless of what the PR touches) until addressed. Not
+  fixed inline in #131 or here: `npm audit fix --force` is explicitly
+  banned in CI (CLAUDE.md) because of past nondeterministic/breaking
+  downgrades, and several of these need real major-version bumps
+  (`nodemailer` confirmed on the server side; `concurrently`'s
+  `shell-quote` fix may too) that want their own tested PR, not a blind
+  audit-fix commit — `dompurify` and `react-router` especially, given how
+  central both are.
+  Acceptance: root and client `npm audit` clean or down to only
+  accepted/overridden advisories with a documented reason (same pattern
+  as the existing `qs`/`brace-expansion`/`form-data` overrides);
+  `nodemailer`, `dompurify`, `react-router` and any other major bump
+  verified against their actual usage with tests, not just installed and
+  trusted (`markdown.test.js` and the client route tests are the existing
+  coverage to lean on for the latter two); the `security` job green on a
+  real CI run, not just local `npm audit`.
+
 ### Logged-in experience: review findings
 
 From a review of the signed-in experience (logged in as an admin account)
