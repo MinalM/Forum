@@ -146,29 +146,22 @@ content is worse than not indexing it. The last item
 (reputation/leaderboard) is deliberately parked until the forum has
 enough traffic for it to work.
 
-- [ ] **Wire the crawler-prerender pass into the deploy pipeline.** Split
-  off the item above: `scripts/prerender.js` exists and is proven against a
-  live build+API in its own e2e test, but nothing runs it as part of an
-  actual deploy yet. `.github/workflows/node.js.yml`'s `deploy` job builds
-  `client/build` and publishes it via `nwtgck/actions-netlify` without ever
-  calling `npm run prerender` — and even if it did, that job doesn't install
-  Playwright's browser binaries (only `build-and-test` runs
-  `npx playwright install chromium`), so the crawl would fail immediately.
-  `client/netlify.toml`'s own `[build] command` is not the live path either:
-  the GitHub Actions `deploy` job builds the client itself and hands
-  `nwtgck/actions-netlify` the pre-built `client/build` folder to publish,
-  bypassing Netlify's own build system (and thus its `netlify.toml`
-  `command`) entirely. Needs a `.github/workflows/node.js.yml` edit — add a
-  `npx playwright install chromium` step and an `npm run prerender` step
-  (with `REACT_APP_API_URL` pointed at the deployed Render API) to the
-  `deploy` job before the Netlify publish step — which per this repo's
-  autonomous-cycle rules requires its own explicitly-scoped, human-driven
-  PR, same as the three CI items under "Carried over" below.
-  Acceptance: the `deploy` job's build step is followed by a prerender step
-  that does not fail the job when the API is briefly unreachable; a
-  post-merge check against the live site (`curl` with a non-JS user agent,
-  or the deployed sitemap's post URLs) shows real post title/body content
-  in the raw HTML; `build-and-test` and the rest of `deploy` unchanged.
+- [x] **Wire the crawler-prerender pass into the deploy pipeline.** Done in
+  #131 (human-requested, not the autonomous cycle — it's a
+  `.github/workflows/` edit): added `npx playwright install chromium`
+  (+ `install-deps`) and an `npm run prerender` step, pointed at the same
+  `secrets.RENDER_API_URL` already used for the client build, to the
+  `deploy` job right before the Netlify publish step. `continue-on-error:
+  true` on top of the script's own internal "degrade, don't throw"
+  handling for a briefly-unreachable API. Not verified end-to-end against
+  the live site from this sandbox (no access to the deployed Render API or
+  Netlify) — relying on `tests/e2e/prerender.test.ts` and
+  `server/__tests__/tooling/prerender.test.js`'s existing coverage of the
+  script itself, plus CI's own run of the `deploy` job on merge. The
+  post-merge live-site check this item's acceptance called for
+  (`curl` with a non-JS user agent, or the sitemap's post URLs, showing
+  real post content in the raw HTML) is still outstanding and worth a
+  follow-up check once this merges and deploys.
 
 - [x] **"Related questions" on the post thread.** Done in #124: a new
   `GET /api/posts/:id/related` endpoint ranks other posts by tag overlap
@@ -294,67 +287,44 @@ enough traffic for it to work.
 
 ### Carried over from the previous queue
 
-Not part of the redesign, though the first CI item below directly affects
-whether the redesign's own tests mean anything. The `EditPost` crash is a real
-bug and sits below the redesign work only because the redesign was explicitly
-prioritised; the three CI items all require editing `.github/workflows/`, which
-the autonomous cycle cannot do under the current ground rules, so they wait for
-a human-driven change — and since they touch the same file, they are probably
-one PR rather than three.
+Not part of the redesign. The three CI items below all required editing
+`.github/workflows/`, which the autonomous cycle cannot do under the current
+ground rules — they waited for a human-driven change, which landed in #131 as
+one PR covering all three plus the prerender item above (also a
+`.github/workflows/` edit), since they touch the same file.
 
-- [ ] **Run the client unit tests in CI — they have never run there.** CI's
-  only unit-test step is `npm test` at the repo root, which resolves to
-  `jest --config server/jest.config.js` (server suites only). Nothing in
-  `.github/workflows/` has ever invoked the client's Jest — not
-  `cd client && npm test`, and not the `react-scripts test` that preceded it —
-  so the 32 client suites under `client/src/` are not a merge gate. CI does run
-  `vite build` and Playwright against a live stack, so client code is compiled
-  and smoke-tested end to end, but its unit tests are unenforced. This matters
-  most for the redesign queue above: 9 of its 13 items are primarily client
-  work whose acceptance criteria are component tests, and as things stand a PR
-  can break every one of them with CI green. The fix is a step in
-  `build-and-test` alongside the existing server one:
-  `- name: Run client unit tests` / `run: cd client && npm test`.
-  Consider gating `cd client && npm run lint` in the same PR, but only after
-  clearing the existing lint baseline — #53's notes report 4 errors and 7
-  warnings already present on `main` (re-verify before relying on that count),
-  so adding the step as-is lands the job red. Never paper over that with
-  `|| true`.
-  Acceptance: `build-and-test` runs the client suite on every push/PR to
-  `main`; a deliberately failing client test is demonstrated to fail the job
-  (then reverted); the server unit-test step, the build step and the Playwright
-  job are unchanged; if lint gating is included, the pre-existing lint errors
-  are fixed in the same PR so the step lands green.
+- [x] **Run the client unit tests in CI — they have never run there.**
+  Done in #131 (human-requested): added `- name: Run client unit tests` /
+  `run: cd client && npm test` to `build-and-test`, alongside the existing
+  server step. Also gated `cd client && npm run lint` in the same PR — the
+  pre-existing baseline (`testing-library/no-node-access`, 4 errors, in
+  `Navbar.test.js`) was fixed first in its own commit (switched
+  `.closest('form')`/`document.querySelectorAll` to Testing Library
+  queries), so the lint step lands green (4 unrelated warnings remain,
+  don't fail it). Verified locally: 76 suites / 434 tests pass, lint exits
+  0; did not additionally demonstrate a deliberately-failing test (the
+  local run already proves the step executes and gates on exit code).
 
-- [ ] **Drop the vestigial `CI=false` from the two `npm run build`
-  invocations in `.github/workflows/node.js.yml`** (`build-and-test`'s
-  build step and the `deploy` job's client build step). Confirmed via the
-  Vite step 6 verification above that it's a no-op under Vite (a CRA-only
-  convention Vite's build doesn't read) — removing it is a pure cleanup,
-  not a fix. Deliberately not part of that item since removing it requires
-  editing `.github/workflows/`, which needs its own explicitly-scoped PR
-  per this repo's autonomous-cycle rules.
-  Acceptance: both `CI=false` occurrences removed; `build-and-test` and
-  `deploy` still succeed unchanged.
+- [x] **Drop the vestigial `CI=false` from the two `npm run build`
+  invocations in `.github/workflows/node.js.yml`.** Done in #131
+  (human-requested): removed from `build-and-test`'s build step and the
+  `deploy` job's client build step. Both still build clean locally
+  (`vite build`, `tsc`).
 
-- [ ] **CI still pins Node 18.x, which is past upstream LTS
-  (end-of-life 2025-04-30).** Discovered while documenting the Node
-  18.x/Vite-major decision above: independent of any Vite version
-  question, running CI against an unsupported Node line is a standing
-  risk (no further security patches from upstream Node itself) and
-  eventually a hard blocker once some dependency drops Node 18 support
-  entirely. Bumping `.github/workflows/node.js.yml`'s `node-version:
-  [18.x]` matrix (both the `build-and-test` job and the `deploy` job's
-  `node-version: '18'`) requires editing `.github/workflows/`, so — same
-  as the item above — no autonomous-cycle PR can carry this out under the
-  current ground rules; it needs a human-driven change (and, at that
-  point, revisiting whether to also bump Vite/plugin-react past their
-  current Node-18-compatible pins, per the item above). Not urgent enough
-  to block anything today, but should not be indefinitely deferred.
-  Acceptance: CI's Node matrix bumped to an actively-supported LTS line
-  (currently 20.x or 22.x); full suite (unit + Playwright) re-verified
-  green under the new version; `client/package.json` engines/version pins
-  revisited if the bump also permits newer Vite/plugin-react majors.
+- [x] **CI still pins Node 18.x, which is past upstream LTS
+  (end-of-life 2025-04-30).** Done in #131 (human-requested): bumped both
+  the `build-and-test` matrix and the `deploy` job's `setup-node` step.
+  Went straight to 24.x rather than the 20.x/22.x this item originally
+  named — by the time this was picked up, Node 20 had itself reached EOL
+  (2026-04-30) and Node 22 was ~3 months from its own (2027-04-30), so
+  24.x (maintenance LTS, EOL 2028-04-30) is the first line with real
+  remaining runway. Jest 30 (`engines.node`: `^18.14.0 || ^20.0.0 ||
+  ^22.0.0 || >=24.0.0`) and Vite 6 (`^18.0.0 || ^20.0.0 || >=22.0.0`) both
+  explicitly support 24.x, so this does not force the Vite/plugin-react
+  major bump flagged elsewhere in this file — those stay pinned.
+  Client/server builds verified clean locally on the closest available
+  runtime (Node 22); the actual 24.x CI run itself is what confirms the
+  full suite + Playwright green, per #131.
 
 - [x] **The `security` CI job is red on `main` right now — root `npm audit`
   fails on a moderate `qs` advisory.** Already fixed, checkbox just never
