@@ -16,6 +16,11 @@ import TagChip from '../components/common/TagChip';
 import MarkdownComposer from '../components/common/MarkdownComposer';
 import MoveThreadModal from '../components/posts/MoveThreadModal';
 
+// How many related-question links to request and show. The server's own
+// GET /api/posts/:id/related honors a smaller ?limit= than its own
+// RELATED_LIMIT ceiling (5) - this just asks for fewer.
+const RELATED_QUESTIONS_DISPLAY_LIMIT = 3;
+
 const PostDetail = () => {
   const { id } = useParams();
   const { user, isAuthenticated, loading: authLoading } = useAuth();
@@ -111,7 +116,7 @@ const PostDetail = () => {
     setRelatedLoading(true);
 
     axios
-      .get(`/api/posts/${id}/related`)
+      .get(`/api/posts/${id}/related?limit=${RELATED_QUESTIONS_DISPLAY_LIMIT}`)
       .then((res) => {
         if (cancelled) return;
         setRelatedPosts(Array.isArray(res.data?.data) ? res.data.data : []);
@@ -578,23 +583,6 @@ const PostDetail = () => {
             ))}
         </div>
 
-        {!relatedLoading && (
-          <div className="related-questions">
-            <h3>Related questions</h3>
-            {relatedPosts.length > 0 ? (
-              <ul className="related-questions-list">
-                {relatedPosts.map((relatedPost) => (
-                  <li key={relatedPost._id} className="related-questions-item">
-                    <Link to={`/posts/${relatedPost._id}`}>{relatedPost.title}</Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="related-questions-empty">No related questions yet.</p>
-            )}
-          </div>
-        )}
-
         <div className="post-actions">
           <div className="post-actions-primary">
             <div className="vote-buttons">
@@ -1037,6 +1025,23 @@ const PostDetail = () => {
           )}
         </div>
       </div>
+
+      {!relatedLoading && (
+        <div className="related-questions">
+          <h3>Related questions</h3>
+          {relatedPosts.length > 0 ? (
+            <ul className="related-questions-list">
+              {relatedPosts.map((relatedPost) => (
+                <li key={relatedPost._id} className="related-questions-item">
+                  <Link to={`/posts/${relatedPost._id}`}>{relatedPost.title}</Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="related-questions-empty">No related questions yet.</p>
+          )}
+        </div>
+      )}
 
       {/* Report modal */}
       <ReportModal

@@ -397,12 +397,16 @@
   opacity: 0.85;
 }
 
-/* "Related questions" section (PostDetail) - see PostDetail.js. */
+/* "Related questions" section (PostDetail) - see PostDetail.js. Now the
+   last block on the page, after the comments/answers - margin-top matches
+   .comments-section's own top spacing so it reads as a new section rather
+   than crowding the last answer. */
 .related-questions {
   background: var(--surface-color);
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
   padding: 1.5rem;
+  margin-top: 3rem;
   margin-bottom: 1.5rem;
 }
 
