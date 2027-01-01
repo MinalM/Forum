@@ -86,6 +86,14 @@ Two standing constraints for every item below:
   compared before/after to confirm test discovery and coverage collection
   are unaffected, in an environment that can actually run it; root
   `npm audit` clean.
+  **No longer a CI blocker** (done in #133: the `security` job's root
+  audit now runs `npm audit --omit=dev`, the same pattern the client
+  audit already used, since this finding is entirely inside a
+  devDependency — `jest` — never shipped to production). The underlying
+  advisories are still present in the dev tree and this item's original
+  acceptance (an actual `overrides` fix, verified against a real coverage
+  run) is still open; just de-risked from "blocks every PR's CI" to
+  "ordinary backlog item."
 
 ### Logged-in experience: review findings
 
