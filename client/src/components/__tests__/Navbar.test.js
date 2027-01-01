@@ -42,7 +42,7 @@ describe('Navbar search', () => {
 
     const input = await screen.findByRole('searchbox', { name: /search posts/i });
     fireEvent.change(input, { target: { value: 'transformers' } });
-    fireEvent.submit(input.closest('form'));
+    fireEvent.submit(screen.getByRole('search'));
 
     expect(await screen.findByTestId('location')).toHaveTextContent('/search?q=transformers');
   });
@@ -50,8 +50,8 @@ describe('Navbar search', () => {
   it('does nothing when submitted with an empty query', async () => {
     renderNavbar();
 
-    const input = await screen.findByRole('searchbox', { name: /search posts/i });
-    fireEvent.submit(input.closest('form'));
+    await screen.findByRole('searchbox', { name: /search posts/i });
+    fireEvent.submit(screen.getByRole('search'));
 
     expect(screen.getByTestId('location')).toHaveTextContent('/');
   });
@@ -119,7 +119,9 @@ describe('Navbar + page interaction', () => {
 
     await screen.findByRole('searchbox', { name: /search posts/i });
 
-    const submitButtons = document.querySelectorAll('button[type="submit"]');
+    const submitButtons = screen
+      .getAllByRole('button')
+      .filter((button) => button.getAttribute('type') === 'submit');
     expect(submitButtons).toHaveLength(1);
   });
 });

@@ -49,7 +49,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [18.x]
+        node-version: [24.x]
         mongodb-version: ['6.0']
 
     services:
@@ -90,7 +90,7 @@ jobs:
     - name: Build the app
       run: |
         echo "REACT_APP_API_URL=http://localhost:2000" > client/.env
-        CI=false npm run build --if-present
+        npm run build --if-present
       
     - name: Run unit tests
       run: npm test
@@ -101,12 +101,18 @@ jobs:
         JWT_COOKIE_EXPIRE: 1
         NODE_ENV: development
 
+    - name: Run client unit tests
+      run: cd client && npm test
+
+    - name: Run client lint
+      run: cd client && npm run lint
+
     - name: Install MongoDB Shell
       run: |
         sudo apt-get update
         sudo apt-get install -y wget gnupg
-        wget -qO - https://www.mongodb.org/static/pgp/server-6.0.asc | sudo apt-key add -
-        echo "deb [ arch=amd64,arm64 ] https://repo.mongodb.org/apt/ubuntu focal/mongodb-org/6.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-6.0.list
+        wget -qO - https://www.mongodb.org/static/pgp/server-6.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-6.0.gpg
+        echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-6.0.gpg ] https://repo.mongodb.org/apt/ubuntu focal/mongodb-org/6.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-6.0.list
         sudo apt-get update
         sudo apt-get install -y mongodb-mongosh
 
@@ -173,7 +179,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '24'
           #cache: 'npm'
       - name: Clean npm Cache
         run: npm cache clean --force
@@ -188,9 +194,23 @@ jobs:
       - name: Build client
         run: cd client && npm run build
         env:
-          CI: false
           REACT_APP_API_URL: ${{ secrets.RENDER_API_URL }}
-      
+
+      - name: Install Playwright Browsers
+        run: |
+          npx playwright install chromium
+          npx playwright install-deps chromium
+
+      # scripts/prerender.js already degrades to STATIC_ROUTES-only and logs
+      # a warning instead of throwing when the API is briefly unreachable;
+      # continue-on-error is a second safety net so a crawler-indexing step
+      # never blocks the actual site deploy below.
+      - name: Prerender crawler routes
+        run: npm run prerender
+        env:
+          REACT_APP_API_URL: ${{ secrets.RENDER_API_URL }}
+        continue-on-error: true
+
       - name: Deploy to Netlify
         uses: nwtgck/actions-netlify@v2.0
         with:
