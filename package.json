@@ -60,8 +60,9 @@
     "form-data": "^4.0.1",
     "formidable": "^3.5.3",
     "brace-expansion": "^5.0.9",
-    "minimatch": {
-      "brace-expansion": "^2.0.2"
+    "glob": "^15.0.14",
+    "minimatch@3.1.5": {
+      "brace-expansion": "^2.1.7"
     },
     "js-yaml": "^3.15.2",
     "qs": "^6.16.0"

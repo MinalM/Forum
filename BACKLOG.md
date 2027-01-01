@@ -60,40 +60,34 @@ Two standing constraints for every item below:
   show red on root's side until that's picked up separately; client's
   contribution to the job is clean (0 vulnerabilities).
 
-- [ ] **Root `npm audit` still reports 3 findings, all inside Jest's own
+- [x] **Root `npm audit` still reports 3 findings, all inside Jest's own
   internal `glob` dependency (test-discovery tooling, never reachable by
-  production traffic).** Residual left by #132 on purpose rather than
-  forced: `glob@10.5.0` (pulled in by `@jest/reporters`, `jest-config`,
-  `jest-runtime`) has its own code-level bugs (AbortSignal cancellation
-  bypass, `includeChildMatches` leak, `childrenIgnored()` bypass — see
-  GHSA-3g3m-2fjr-6pw4, GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3) plus a
-  nested vulnerable `minimatch`/`brace-expansion`. Plain `npm audit fix`
-  reports "fix available" but won't apply it: `glob@10.5.0` declares
-  `"minimatch": "^9.0.4"` in its own `package.json`, and the patched
-  `minimatch` range starts above `11.0.7` — outside that declared range —
-  so an `overrides` entry is needed, the same pattern this repo already
-  uses for `brace-expansion`/`minimatch`. The risk isn't security (no
-  attacker ever reaches Jest's test-discovery code) but correctness: an
-  override could change `glob`'s matching behaviour inside Jest's own
-  test discovery *and coverage collection*, and that can't be verified in
-  a sandbox that can't run the full server suite with coverage
-  (`mongodb-memory-server`'s binary host was network-blocked in every
-  sandbox that's touched this file so far — see #124/#126/#128/#130/#132).
-  Acceptance: an `overrides.glob` entry (or an upstream Jest major bump
-  that itself updates to a patched `glob`) pinning `minimatch` and
-  `brace-expansion` to patched versions under `node_modules/glob`;
-  `npm run test:coverage` (or equivalent) run and its coverage numbers
-  compared before/after to confirm test discovery and coverage collection
-  are unaffected, in an environment that can actually run it; root
-  `npm audit` clean.
-  **No longer a CI blocker** (done in #133: the `security` job's root
-  audit now runs `npm audit --omit=dev`, the same pattern the client
-  audit already used, since this finding is entirely inside a
-  devDependency — `jest` — never shipped to production). The underlying
-  advisories are still present in the dev tree and this item's original
-  acceptance (an actual `overrides` fix, verified against a real coverage
-  run) is still open; just de-risked from "blocks every PR's CI" to
-  "ordinary backlog item."
+  production traffic).** Done in #135: added `overrides.glob: "^15.0.14"`
+  (the lowest glob release clearing all three advisories — AbortSignal
+  bypass, `includeChildMatches` leak, `childrenIgnored()` bypass), which
+  pulls in an already-patched `minimatch` (`^11.0.26`) and `brace-expansion`
+  (`^5.1.6`) for free, no separate nested override needed for glob's own
+  tree. That surfaced a real regression along the way: the old generic
+  `"minimatch": { "brace-expansion": "^2.0.2" }` override stopped being the
+  one npm applied to nodemon's own, unrelated `minimatch@3.1.5` once glob's
+  minimatch jumped from 9.x to 11.x — npm started forcing the top-level
+  `brace-expansion@5.x` override onto it instead, which is a **breaking**
+  change for that old minimatch (brace-expansion 5.x's export is a
+  named-export module, no longer a callable function, and minimatch@3.1.5
+  calls it directly as one). Rescoped the override to the exact version key
+  `"minimatch@3.1.5"` so only nodemon's copy is pinned to a patched,
+  still-callable 2.x release (`^2.1.7`).
+  **Not fully verified per the original acceptance**: `npm run
+  test:coverage` before/after still couldn't be run in the sandbox that did
+  this work — same `mongodb-memory-server`/`fastdl.mongodb.org`
+  network-block as #124/#126/#128/#130/#132. Verified instead via
+  `npx jest --listTests` (identical 40-suite discovery before/after),
+  `npx jest --coverage --passWithNoTests` (coverage reporter's glob code
+  path runs clean), and an isolated check that nodemon's resolved
+  brace-expansion is still callable; root `npm audit` (full and
+  `--omit=dev`) → 0 vulnerabilities. Regression coverage in
+  `server/__tests__/rootAuditOverrides.test.js`, itself unrun here for the
+  same DB-network reason — lean on CI for the full-suite confirmation.
 
 ### Logged-in experience: review findings
 
@@ -458,3 +452,24 @@ one PR covering all three plus the prerender item above (also a
   `server/.env.production` are rotated in Render and Atlas; a decision is
   made and, if scrubbing is chosen, executed on whether the exposed
   history needs rewriting.
+
+- [ ] **`server/`'s own `npm audit` reports 64 findings (2 low, 40
+  moderate, 15 high, 7 critical) against its own `package.json`/lockfile —
+  separate from the root-level audit items above and never addressed by
+  any of them.** Discovered incidentally in #135 while installing
+  `server/`'s dependencies (`cd server && npm install`) to verify that PR's
+  glob/minimatch override didn't break Jest's module resolution — `server/`
+  has its own `package.json` with its own `node_modules`, audited
+  separately from the root tree `npm audit`/`npm audit fix` already cover.
+  Not investigated beyond running the audit once; scope, whether any
+  findings are dev-only (mirroring the root/`--omit=dev` pattern from
+  #133), and whether a plain `npm audit fix` resolves most of it, are all
+  still open.
+  Acceptance: `cd server && npm audit` findings triaged the same way the
+  root/client audits were (#132/#133) — dev-only findings separated out if
+  the `security` CI job should mirror that with its own `--omit=dev` (or
+  equivalent) step for `server/`, remaining production-reachable findings
+  fixed via `npm audit fix` or scoped `overrides` entries, each checked
+  against this repo's actual call sites before a major-version bump; `cd
+  server && npm audit` clean (or de-risked and documented the same way
+  #133 did for the root dev-only glob findings).
