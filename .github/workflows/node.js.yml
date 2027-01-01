@@ -195,7 +195,22 @@ jobs:
         run: cd client && npm run build
         env:
           REACT_APP_API_URL: ${{ secrets.RENDER_API_URL }}
-      
+
+      - name: Install Playwright Browsers
+        run: |
+          npx playwright install chromium
+          npx playwright install-deps chromium
+
+      # scripts/prerender.js already degrades to STATIC_ROUTES-only and logs
+      # a warning instead of throwing when the API is briefly unreachable;
+      # continue-on-error is a second safety net so a crawler-indexing step
+      # never blocks the actual site deploy below.
+      - name: Prerender crawler routes
+        run: npm run prerender
+        env:
+          REACT_APP_API_URL: ${{ secrets.RENDER_API_URL }}
+        continue-on-error: true
+
       - name: Deploy to Netlify
         uses: nwtgck/actions-netlify@v2.0
         with:
