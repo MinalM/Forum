@@ -75,7 +75,7 @@
       "^.+\\.css$": "<rootDir>/jest.cssTransform.js"
     },
     "transformIgnorePatterns": [
-      "[/\\\\]node_modules[/\\\\](?!(react-router|cookie-es)[/\\\\]).+\\.(js|mjs|cjs|jsx|ts|tsx)$",
+      "[/\\\\]node_modules[/\\\\](?!(react-router|cookie-es|@remix-run)[/\\\\]).+\\.(js|mjs|cjs|jsx|ts|tsx)$",
       "^.+\\.module\\.(css|sass|scss)$"
     ]
   },
