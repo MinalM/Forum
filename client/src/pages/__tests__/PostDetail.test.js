@@ -1306,7 +1306,7 @@ describe('PostDetail related questions', () => {
       if (url.endsWith('/comments')) {
         return Promise.resolve({ data: { success: true, data: [] } });
       }
-      if (url.endsWith('/related')) {
+      if (url.includes('/related')) {
         return Promise.resolve({ data: { success: true, data: related } });
       }
       return Promise.resolve({ data: { success: true, data: postWithAsker } });
@@ -1322,7 +1322,10 @@ describe('PostDetail related questions', () => {
     renderPostDetail();
 
     expect(await screen.findByText('Related questions')).toBeInTheDocument();
-    expect(axios.get).toHaveBeenCalledWith(`/api/posts/${POST_ID}/related`);
+    // Fewer related questions than the server's own ceiling (5) - the
+    // thread already ends with the full answer list; this is a short
+    // "read more" rail, not another wall of links.
+    expect(axios.get).toHaveBeenCalledWith(`/api/posts/${POST_ID}/related?limit=3`);
 
     const link1 = screen.getByRole('link', { name: relatedPost1.title });
     expect(link1).toHaveAttribute('href', `/posts/${relatedPost1._id}`);
@@ -1351,7 +1354,7 @@ describe('PostDetail related questions', () => {
 
     await screen.findByText('Related questions');
     const relatedCallsBefore = axios.get.mock.calls.filter((call) =>
-      call[0].endsWith('/related')
+      call[0].includes('/related')
     ).length;
     expect(relatedCallsBefore).toBe(1);
 
@@ -1359,9 +1362,22 @@ describe('PostDetail related questions', () => {
     await waitFor(() => expect(axios.put).toHaveBeenCalled());
 
     const relatedCallsAfter = axios.get.mock.calls.filter((call) =>
-      call[0].endsWith('/related')
+      call[0].includes('/related')
     ).length;
     expect(relatedCallsAfter).toBe(1);
+  });
+
+  it('renders after the comments section, not wedged above the post actions', async () => {
+    setup({ related: [relatedPost1] });
+    renderPostDetail();
+
+    const commentsHeading = await screen.findByText(/^Comments \(/);
+    const relatedHeading = await screen.findByText('Related questions');
+
+    expect(
+      commentsHeading.compareDocumentPosition(relatedHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 });
 
