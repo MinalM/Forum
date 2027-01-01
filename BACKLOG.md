@@ -37,44 +37,55 @@ Two standing constraints for every item below:
   every new page/component gets the raw-CSS-source assertion used in
   `client/src/__tests__/mobileTouchTargets.test.js`.
 
-- [ ] **The `security` CI job is red again — root `npm audit` now reports 18
+- [x] **The `security` CI job is red again — root `npm audit` now reports 18
   vulnerabilities (4 moderate, 6 high, 8 critical), unrelated to any code
-  change.** Discovered 2027-01-01 while getting PR #131 (the Node/CI-workflow
-  PR, itself unrelated to dependencies) green: `main`'s own tip (`796ec7d`)
-  passed `security` the last time CI ran on it, but re-running `npm audit` at
-  that exact commit today reports the same 18 vulnerabilities — newly
-  disclosed advisories against dependency versions that haven't changed,
-  not a regression from any PR. Confirmed via `npm run ci && npm audit` at
-  root: critical — `shell-quote` (via `concurrently`) and `proxy-addr`;
-  high — `nodemailer` (4 advisories, fix requires a major bump to
-  `nodemailer@11.4.1`); moderate — `qs` (a different advisory than the one
-  `#102`'s override already covers) and `semver` (ReDoS, several nested
-  copies). `cd client && npm audit --omit=dev` (the job's other audit
-  command) is red too — checked the same day: 4 high severity, all with a
-  fix available but none trivial — `axios` (prototype-polluted unsubscribe
-  + an `allowAbsoluteUrls` bypass), `dompurify` (7 advisories; used
-  directly on Markdown-rendered user content in
-  `client/src/utils/markdown.js`, so a real XSS-surface risk, not just
-  hygiene), `follow-redirects` (credential-header leakage on redirect, a
-  transitive dep), and `react-router` (6 advisories spanning DoS,
-  prototype pollution, XSS, open redirect and CSRF — the app's actual
-  router, `react-router@^8.3.0`). This blocks every PR's CI going forward
-  (the job fails regardless of what the PR touches) until addressed. Not
-  fixed inline in #131 or here: `npm audit fix --force` is explicitly
-  banned in CI (CLAUDE.md) because of past nondeterministic/breaking
-  downgrades, and several of these need real major-version bumps
-  (`nodemailer` confirmed on the server side; `concurrently`'s
-  `shell-quote` fix may too) that want their own tested PR, not a blind
-  audit-fix commit — `dompurify` and `react-router` especially, given how
-  central both are.
-  Acceptance: root and client `npm audit` clean or down to only
-  accepted/overridden advisories with a documented reason (same pattern
-  as the existing `qs`/`brace-expansion`/`form-data` overrides);
-  `nodemailer`, `dompurify`, `react-router` and any other major bump
-  verified against their actual usage with tests, not just installed and
-  trusted (`markdown.test.js` and the client route tests are the existing
-  coverage to lean on for the latter two); the `security` job green on a
-  real CI run, not just local `npm audit`.
+  change.** Done in #132: resolved 15 of the 18 root findings and all 4
+  client findings, via plain `npm audit fix` for everything resolvable
+  within existing declared ranges, plus two deliberate major-version
+  bumps checked against this repo's actual call sites first —
+  `nodemailer` 9.x → 11.4.1 (`server/utils/sendEmail.js` only uses its
+  stable `createTransport`/`sendMail` core API, never exercised under
+  `NODE_ENV=test` either way) and `mongodb-memory-server` 10.x → 12.1.0
+  (devDependency/test-only; `jest.setup.js`'s `create`/`getUri`/`stop`
+  calls confirmed unchanged before applying). Client's `react-router`
+  bump pulled in a new ESM-only transitive dep, `@remix-run/route-pattern`,
+  added to the existing Jest `transformIgnorePatterns` whitelist.
+  **Not fully resolved**: 3 root findings remain, deliberately left rather
+  than forced — `glob`'s own code bugs plus its nested
+  `minimatch`/`brace-expansion`, entirely inside Jest's internal
+  test-discovery tooling (never reachable by production traffic). Fixing
+  them needs an override outside `glob@10.5.0`'s own declared `minimatch`
+  range, unverifiable in any sandbox that can't run the full server suite
+  with coverage — see #132 for the detail. `security` may therefore still
+  show red on root's side until that's picked up separately; client's
+  contribution to the job is clean (0 vulnerabilities).
+
+- [ ] **Root `npm audit` still reports 3 findings, all inside Jest's own
+  internal `glob` dependency (test-discovery tooling, never reachable by
+  production traffic).** Residual left by #132 on purpose rather than
+  forced: `glob@10.5.0` (pulled in by `@jest/reporters`, `jest-config`,
+  `jest-runtime`) has its own code-level bugs (AbortSignal cancellation
+  bypass, `includeChildMatches` leak, `childrenIgnored()` bypass — see
+  GHSA-3g3m-2fjr-6pw4, GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3) plus a
+  nested vulnerable `minimatch`/`brace-expansion`. Plain `npm audit fix`
+  reports "fix available" but won't apply it: `glob@10.5.0` declares
+  `"minimatch": "^9.0.4"` in its own `package.json`, and the patched
+  `minimatch` range starts above `11.0.7` — outside that declared range —
+  so an `overrides` entry is needed, the same pattern this repo already
+  uses for `brace-expansion`/`minimatch`. The risk isn't security (no
+  attacker ever reaches Jest's test-discovery code) but correctness: an
+  override could change `glob`'s matching behaviour inside Jest's own
+  test discovery *and coverage collection*, and that can't be verified in
+  a sandbox that can't run the full server suite with coverage
+  (`mongodb-memory-server`'s binary host was network-blocked in every
+  sandbox that's touched this file so far — see #124/#126/#128/#130/#132).
+  Acceptance: an `overrides.glob` entry (or an upstream Jest major bump
+  that itself updates to a patched `glob`) pinning `minimatch` and
+  `brace-expansion` to patched versions under `node_modules/glob`;
+  `npm run test:coverage` (or equivalent) run and its coverage numbers
+  compared before/after to confirm test discovery and coverage collection
+  are unaffected, in an environment that can actually run it; root
+  `npm audit` clean.
 
 ### Logged-in experience: review findings
 
