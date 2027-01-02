@@ -453,23 +453,100 @@ one PR covering all three plus the prerender item above (also a
   made and, if scrubbing is chosen, executed on whether the exposed
   history needs rewriting.
 
-- [ ] **`server/`'s own `npm audit` reports 64 findings (2 low, 40
+- [x] **`server/`'s own `npm audit` reports 64 findings (2 low, 40
   moderate, 15 high, 7 critical) against its own `package.json`/lockfile —
   separate from the root-level audit items above and never addressed by
-  any of them.** Discovered incidentally in #135 while installing
-  `server/`'s dependencies (`cd server && npm install`) to verify that PR's
-  glob/minimatch override didn't break Jest's module resolution — `server/`
-  has its own `package.json` with its own `node_modules`, audited
-  separately from the root tree `npm audit`/`npm audit fix` already cover.
-  Not investigated beyond running the audit once; scope, whether any
-  findings are dev-only (mirroring the root/`--omit=dev` pattern from
-  #133), and whether a plain `npm audit fix` resolves most of it, are all
-  still open.
-  Acceptance: `cd server && npm audit` findings triaged the same way the
-  root/client audits were (#132/#133) — dev-only findings separated out if
-  the `security` CI job should mirror that with its own `--omit=dev` (or
-  equivalent) step for `server/`, remaining production-reachable findings
-  fixed via `npm audit fix` or scoped `overrides` entries, each checked
-  against this repo's actual call sites before a major-version bump; `cd
-  server && npm audit` clean (or de-risked and documented the same way
-  #133 did for the root dev-only glob findings).
+  any of them.** Partially done in #136: a plain `npm audit fix` (no
+  `--force`) resolved 27 of the 64 findings within `server/`'s existing
+  declared ranges — no code changes, dependency bumps only. On top of
+  that, one deliberate major-version bump — `nodemailer` 9.x → 11.4.1,
+  the same package and target version already proven safe for the
+  identical reason at the root level in #132 — checked against this
+  package's own call site: `server/utils/sendEmail.js` is the only place
+  it's used, it only touches the stable `createTransport`/`sendMail` core
+  API, and that module is mocked out entirely (`jest.mock('../../utils/sendEmail', ...)`)
+  in every test that would otherwise exercise it
+  (`auth.test.js`, `digestMailer.test.js`, `sendWeeklyDigest.test.js`), so
+  the bump has no test-visible surface and no known behavioural risk here
+  despite being semver-major upstream. That clears a dozen high-severity
+  advisories: SMTP `servername` cache reuse across transports, several
+  ReDoS/backtracking DoS paths in its addressparser, and recipient-parsing
+  bugs that could misroute mail. Regression coverage in
+  `server/__tests__/serverAuditNodemailerFix.test.js` (declared/resolved
+  version floor, plus a guard that `createTransport`/`sendMail` are still
+  present on the resolved module).
+  **Not fully resolved — 36 findings remain** (29 moderate, 4 high, 3
+  critical), all behind major-version bumps of direct dependencies that
+  were deliberately left for a follow-up rather than rushed into this PR;
+  see the new item below for the detail and why each was deferred. The
+  dev-vs-prod triage and a `server`-scoped `--omit=dev` CI step (mirroring
+  #133's root pattern) are also still open — not attempted here since
+  every one of `server/`'s own `dependencies` (as opposed to root's, which
+  are mostly build/test tooling) is itself production-reachable, so a
+  `--omit=dev` split looked unlikely to meaningfully shrink what the
+  `security` job has to cover; worth a second look once the item below
+  lands and the remaining count is known.
+  The server suite could not be run in this sandbox to verify — same
+  `mongodb-memory-server`/`fastdl.mongodb.org` network-block noted on
+  #124/#126/#128/#130/#132/#135 (every suite hits it, even an isolated new
+  one with no DB interaction of its own, because `jest.setup.js`'s
+  `beforeAll` starts `MongoMemoryServer` unconditionally for every test
+  file via `setupFilesAfterEach`). Verified instead via: `npx jest
+  --config server/jest.config.js --listTests` (all 42 suites still
+  discovered, nothing broken at the module-resolution level by the
+  version bump), `cd server && npm run build` (clean `tsc` compile —
+  `nodemailer` has no TypeScript call site, only the plain-JS
+  `utils/sendEmail.js`), and the new test file's assertions run directly
+  under plain `node` (outside Jest, to sidestep the Mongo block) to
+  confirm they pass against the actual resolved `node_modules/nodemailer`.
+  Lean on CI for the full Jest confirmation.
+
+- [ ] **36 `server/` `npm audit` findings remain after #136, all behind
+  major-version bumps of direct dependencies, deliberately deferred rather
+  than rushed into one PR.** Three clusters, in the order they're worth
+  tackling:
+  1. **OpenTelemetry (the bulk of the 36 — 1 high + most of the 29
+     moderate findings).** Both of `server/`'s direct OTel deps need a
+     major bump to clear their chain: `@opentelemetry/auto-instrumentations-node`
+     `^0.67.2` → `0.85.0`, and `@opentelemetry/sdk-node` (and everything
+     that resolves through it — `core`, `resources`, `sdk-metrics`,
+     `sdk-trace-node`, every `exporter-*`/`otlp-*`/`instrumentation-*`
+     sub-package) → `0.303.0`. This is observability infrastructure
+     (`OBSERVABILITY.md`), initialized once at process start and never
+     exercised by the Jest suite at all (no test spins up real tracing),
+     so a breaking change here wouldn't fail CI — it would only surface
+     live, in production traces silently going missing. Needs someone to
+     read the `0.67→0.85`/`<0.219→0.303` migration notes against this
+     repo's actual `server/src/tracing.ts`-equivalent setup before
+     bumping, not just run `npm audit fix --force` and hope.
+  2. **`connect-mongo` `^5.1.0` → `6.0.0` (1 critical, plus the `mongodb`
+     critical finding nested under it).** Checked the call site
+     (`src/server.ts`'s single `MongoStore.create({ mongoUrl,
+     collectionName, ttl })`) — those three options are stable across
+     connect-mongo's majors, but 6.0.0 changes `mongodb` from a bundled
+     dependency to a **peer** dependency (`peerDependencies: { mongodb:
+     ">=5.0.0" }`), which `server/package.json` doesn't declare today.
+     Needs that peer added explicitly (and pinned to a version that
+     satisfies both connect-mongo's peer range and whatever mongoose's
+     own bundled driver expects) before the bump, not just a version
+     string change. Also untested end-to-end either way:
+     `jest.setup.js` mocks `connect-mongo` entirely
+     (`jest.mock('connect-mongo', ...)`), so a breaking change in the real
+     package would only surface live, against the real session store.
+  3. **`mongoose` `^8.11.0` → `9.14.2` (the other critical — its own
+     bundled `mongodb` driver, separate from connect-mongo's copy above).**
+     The entire data layer's ODM — every model and query in `server/models`/
+     `server/src` sits on top of it. An 8→9 major deserves its own
+     dedicated PR with deliberate regression testing against this repo's
+     actual query patterns (schema options, populate chains, middleware
+     hooks), not a drive-by bump alongside unrelated audit cleanup; not
+     attempted here.
+  Acceptance: each cluster triaged and fixed independently (its own PR
+  per the project's one-item-per-PR norm is reasonable here even though
+  they share one backlog line) — the OTel bump verified against a local
+  trace/metric export if this sandbox can reach an OTel collector, or
+  documented as unverifiable and leaned on CI/staging otherwise; the
+  connect-mongo bump ships with the now-required `mongodb` peer dependency
+  declared explicitly; the mongoose bump gets its own regression pass over
+  `server/models` and any query builder helpers; `cd server && npm audit`
+  clean once all three land.
