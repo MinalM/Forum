@@ -1,5 +1,6 @@
 const request = require('supertest');
 const mongoose = require('mongoose');
+const os = require('os');
 const app = require('../../server');
 
 describe('GET /api/health', () => {
@@ -32,7 +33,10 @@ describe('GET /api/health', () => {
     expect(res.body.dbState).toBe(0);
 
     // Reconnect so later tests/hooks in this file see a live connection.
-    await mongoose.connect(global.__MONGO_URI__);
+    // See jest.setup.js for why `runtimeAdapters` is needed here too: this
+    // is a genuine new handshake (the prior one was just closed), not a
+    // no-op reconnect to an already-open connection.
+    await mongoose.connect(global.__MONGO_URI__, { runtimeAdapters: { os } });
   });
 
   it('does not crash the process when the mongo connection emits a post-startup error (e.g. a monitor timeout)', () => {

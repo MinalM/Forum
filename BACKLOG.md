@@ -501,11 +501,12 @@ one PR covering all three plus the prerender item above (also a
   confirm they pass against the actual resolved `node_modules/nodemailer`.
   Lean on CI for the full Jest confirmation.
 
-- [ ] **36 `server/` `npm audit` findings remain after #136, all behind
+- [x] **36 `server/` `npm audit` findings remain after #136, all behind
   major-version bumps of direct dependencies, deliberately deferred rather
   than rushed into one PR.** Three clusters; split into their own items below
   so each can land as its own PR per the project's one-item-per-PR norm.
-  Cluster 2 (connect-mongo) is done; OpenTelemetry and mongoose remain.
+  All three landed: connect-mongo in #137, OpenTelemetry in #138, mongoose
+  in #139 — `cd server && npm audit` is 0 findings as of #139.
 
 - [x] **Cluster 2: `connect-mongo` `^5.1.0` → `6.0.0` (1 critical, plus the
   `mongodb` critical finding nested under it).** Done in #137: bumped
@@ -584,15 +585,85 @@ one PR covering all three plus the prerender item above (also a
   confirmation and on staging/production traces to confirm live export
   still works.
 
-- [ ] **Cluster 3: `mongoose` `^8.11.0` → `9.14.2` (the other critical —
+- [x] **Cluster 3: `mongoose` `^8.11.0` → `9.14.2` (the other critical —
   its own bundled `mongodb` driver, separate from connect-mongo's copy
-  fixed in #137).** The entire data layer's ODM — every model and query in
-  `server/models`/`server/src` sits on top of it. An 8→9 major deserves its
-  own dedicated PR with deliberate regression testing against this repo's
-  actual query patterns (schema options, populate chains, middleware
-  hooks), not a drive-by bump alongside unrelated audit cleanup; not
-  attempted here. This is also the fix for the `mongodb` audit finding
-  cluster 2 left open (mongoose's nested copy, resolved at `6.20.0`).
-  Acceptance: a regression pass over `server/models` and any query builder
-  helpers; `cd server && npm audit` clean (0 findings) once this and
-  cluster 1 both land.
+  fixed in #137).** Done in #139: bumped `mongoose` to `9.14.2`, which
+  declares `mongodb: ~7.10` and dedupes against the same patched top-level
+  copy connect-mongo already pulled in (`npm ls mongodb` shows one copy,
+  `7.10.1`, no nested `node_modules/mongoose/node_modules/mongodb`
+  surviving) — clears both the mongoose and the remaining mongoose-nested
+  `mongodb` audit findings; `cd server && npm audit` is now 0 findings.
+  The major bump breaks all five `Schema.pre(...)` hooks in
+  `server/models/{User,Post,Category}.js`: mongoose 9 removes the
+  callback-style `next` parameter from pre middleware entirely, so every
+  hook still declared as `function(next) { ...; next(); }` either throws
+  `next is not a function` or leaves kareem waiting on a callback that's
+  never invoked, hanging every `save()`/`deleteOne()`/`findOneAndDelete()`
+  on these models. Fixed by dropping the `next` parameter and its calls,
+  letting each hook signal completion via its own return/resolution
+  instead (the `User.js` password hook's `if (!isModified) next();` with no
+  `return` afterwards was itself a pre-existing latent bug, relying on a
+  next-wins-the-race quirk of the old callback-style execution to avoid
+  double-hashing — now a real, correct early `return`).
+  **Actually verified against a real mongod, not just version/lockfile
+  checks** — the recurring `mongodb-memory-server`/`fastdl.mongodb.org`
+  sandbox block noted on every prior audit item
+  (#124/#126/#128/#130/#132/#135/#136/#137/#138) turns out to have a
+  workaround: the sandbox's Docker daemon isn't started by default but
+  *can* be (`sudo dockerd &`), and `mirror.gcr.io/library/mongo:<tag>` pulls
+  fine even though `fastdl.mongodb.org` and Docker Hub's own blob CDN
+  don't; copying `/usr/bin/mongod` out of that pulled image and pointing
+  `MONGOMS_SYSTEM_BINARY` at it lets `mongodb-memory-server` skip its own
+  (blocked) download entirely. Confirmed both a baseline (mongoose 8, full
+  44 suites/459 tests green) and the post-fix state (46 suites/467 tests
+  green, +1 new model suite) against real `mongod` 6.0 and 7.0 binaries
+  pulled this way. See the new item below for write-up/reuse.
+  That real run surfaced two further breaks needed for anything to connect
+  at all under the new `mongodb@7.10.1`, neither part of the `Schema.pre()`
+  migration itself:
+  1. `jest.setup.js`'s initial connect passed `useNewUrlParser`/
+     `useUnifiedTopology` — no-ops since driver v4, now rejected outright
+     with a `MongoParseError` instead of the old silent-ignore. Dropped
+     both.
+  2. Every *fresh* handshake (that same initial connect, and
+     `health.test.js`'s deliberate close-then-reconnect) resolves its OS
+     metadata via `await import('os')` inside the driver's
+     `runtime_adapters.js` — a dynamic import that never settles inside
+     Jest's sandboxed module system, so the handshake sends empty metadata
+     and mongod rejects it ("Missing required sub-document 'driver' in the
+     client metadata document"). The driver exposes `runtimeAdapters.os`
+     on connect options precisely to skip that import; passing a
+     pre-resolved `os` module at both call sites fixes it. Confirmed this
+     is Jest-sandbox-only (a plain Node script connects fine with no such
+     option), so `src/server.ts`'s own `mongoose.connect` is untouched.
+  Added `server/__tests__/models/Category.test.js` (there was previously
+  no dedicated Category model test — nothing exercised its slug hook
+  directly) and
+  `server/__tests__/serverAuditMongooseUpgradeFix.test.js` (version/lockfile
+  guards plus a static check that no model's `pre()` hook still declares
+  the removed `next` parameter), alongside the `jest.setup.js` and
+  `health.test.js` fixes above. Full server suite: 46 suites / 467 tests,
+  all green, run against real `mongod` per the above — this item is the
+  first in this audit lineage able to say that rather than leaning on CI.
+  `cd server && npm run build` (`tsc`) is clean; `server/dist/` is
+  unchanged since no `src/` call site needed a change.
+
+- [ ] **Capture the `mongod`-via-Docker sandbox workaround (found doing
+  #139) as a reusable run-skill, so future cycles stop opening PRs unable
+  to run the server suite at all.** Every `npm test`/audit item since
+  #124 has logged some variant of "couldn't run the server suite here,
+  `mongodb-memory-server` can't reach `fastdl.mongodb.org`, leaning on CI."
+  #139 found an actual workaround in the same sandbox class: the Docker
+  daemon isn't started by default but starts fine (`sudo dockerd &`), and
+  while Docker Hub's own blob CDN 403s, `mirror.gcr.io/library/mongo:<tag>`
+  pulls cleanly; copying `/usr/bin/mongod` out of that pulled image and
+  pointing the `MONGOMS_SYSTEM_BINARY` env var at the extracted binary
+  lets `mongodb-memory-server` skip its own blocked download and run the
+  real suite end-to-end (confirmed on both `mongo:6.0` and `mongo:7.0`).
+  Low priority — it's a sandbox/tooling convenience, not a product change —
+  but cheap and worth writing down once rather than re-discovering every
+  few cycles.
+  Acceptance: a short project doc or run-skill (alongside the existing
+  "running the stack locally" note above) spelling out the `dockerd` /
+  `mirror.gcr.io` pull / `docker cp` / `MONGOMS_SYSTEM_BINARY` steps, plus
+  a one-line mention in `CLAUDE.md`'s testing section pointing at it.

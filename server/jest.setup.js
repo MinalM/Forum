@@ -1,6 +1,7 @@
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
+const os = require('os');
 const User = require('./models/User');
 
 let mongod;
@@ -33,11 +34,14 @@ beforeAll(async () => {
   const uri = mongod.getUri();
   global.__MONGO_URI__ = uri;
 
-  // Connect to the in-memory database
-  await mongoose.connect(uri, {
-    useNewUrlParser: true,
-    useUnifiedTopology: true
-  });
+  // Connect to the in-memory database.
+  // mongodb@7's client handshake resolves its OS info via a dynamic
+  // `import('os')` (see node_modules/mongodb/lib/runtime_adapters.js), which
+  // Jest's sandboxed module system never settles - the handshake then sends
+  // an empty metadata document and the server rejects it ("Missing required
+  // sub-document 'driver'"). Passing a pre-resolved `os` adapter skips that
+  // dynamic import entirely.
+  await mongoose.connect(uri, { runtimeAdapters: { os } });
 });
 
 afterAll(async () => {
