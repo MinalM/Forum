@@ -10,13 +10,18 @@ const serverPkg = require('../package.json');
 // audit findings" item, cluster 1. Every one of them needs a major bump of
 // the two direct deps (`auto-instrumentations-node` and `sdk-node`), which
 // drags the whole transitive chain (`core`, `resources`, `sdk-metrics`,
-// `sdk-trace-node`, every `exporter-*`/`instrumentation-*` sub-package) to a
-// patched release with it.
+// every `exporter-*`/`instrumentation-*` sub-package) to a patched release
+// with it. `sdk-node@0.303.0` drops its own dependency on
+// `@opentelemetry/sdk-trace-node` entirely (folded internally into a new
+// `@opentelemetry/sdk-trace`), so that package - never imported directly in
+// `src/` - was removed from `package.json` rather than forced into a peer
+// range incompatible with the rest of the bumped chain; it no longer
+// resolves anywhere in package-lock.json.
 //
 // `server/src/instrumentation/otel.ts`, `metrics.ts` and
 // `server/src/routes/otel-diagnostics.ts` are the only call sites. They use
 // only the long-stable top-level API - `new NodeSDK({ traceExporter,
-// metricReader, instrumentations, serviceName }).start()`/`.shutdown()`,
+// metricReaders, instrumentations, serviceName }).start()`/`.shutdown()`,
 // `getNodeAutoInstrumentations(...)`, `new OTLPTraceExporter({ url, headers
 // })`, `new OTLPMetricExporter({ url, headers })`, `new
 // PeriodicExportingMetricReader({ exporter, exportIntervalMillis })`, `new
@@ -73,8 +78,11 @@ describe('server/package-lock.json - resolved OpenTelemetry versions', () => {
     '@opentelemetry/core': '2.8.0',
     '@opentelemetry/resources': '2.8.0',
     '@opentelemetry/sdk-metrics': '2.8.0',
-    '@opentelemetry/sdk-trace-node': '2.8.0',
   };
+
+  it('no longer resolves @opentelemetry/sdk-trace-node anywhere (folded into sdk-trace by sdk-node@0.303.0)', () => {
+    expect(lock.packages['node_modules/@opentelemetry/sdk-trace-node']).toBeUndefined();
+  });
 
   Object.entries(minResolvedVersions).forEach(([pkgName, minVersion]) => {
     it(`resolves ${pkgName} outside its advisory range (>=${minVersion})`, () => {
