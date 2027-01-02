@@ -503,50 +503,76 @@ one PR covering all three plus the prerender item above (also a
 
 - [ ] **36 `server/` `npm audit` findings remain after #136, all behind
   major-version bumps of direct dependencies, deliberately deferred rather
-  than rushed into one PR.** Three clusters, in the order they're worth
-  tackling:
-  1. **OpenTelemetry (the bulk of the 36 — 1 high + most of the 29
-     moderate findings).** Both of `server/`'s direct OTel deps need a
-     major bump to clear their chain: `@opentelemetry/auto-instrumentations-node`
-     `^0.67.2` → `0.85.0`, and `@opentelemetry/sdk-node` (and everything
-     that resolves through it — `core`, `resources`, `sdk-metrics`,
-     `sdk-trace-node`, every `exporter-*`/`otlp-*`/`instrumentation-*`
-     sub-package) → `0.303.0`. This is observability infrastructure
-     (`OBSERVABILITY.md`), initialized once at process start and never
-     exercised by the Jest suite at all (no test spins up real tracing),
-     so a breaking change here wouldn't fail CI — it would only surface
-     live, in production traces silently going missing. Needs someone to
-     read the `0.67→0.85`/`<0.219→0.303` migration notes against this
-     repo's actual `server/src/tracing.ts`-equivalent setup before
-     bumping, not just run `npm audit fix --force` and hope.
-  2. **`connect-mongo` `^5.1.0` → `6.0.0` (1 critical, plus the `mongodb`
-     critical finding nested under it).** Checked the call site
-     (`src/server.ts`'s single `MongoStore.create({ mongoUrl,
-     collectionName, ttl })`) — those three options are stable across
-     connect-mongo's majors, but 6.0.0 changes `mongodb` from a bundled
-     dependency to a **peer** dependency (`peerDependencies: { mongodb:
-     ">=5.0.0" }`), which `server/package.json` doesn't declare today.
-     Needs that peer added explicitly (and pinned to a version that
-     satisfies both connect-mongo's peer range and whatever mongoose's
-     own bundled driver expects) before the bump, not just a version
-     string change. Also untested end-to-end either way:
-     `jest.setup.js` mocks `connect-mongo` entirely
-     (`jest.mock('connect-mongo', ...)`), so a breaking change in the real
-     package would only surface live, against the real session store.
-  3. **`mongoose` `^8.11.0` → `9.14.2` (the other critical — its own
-     bundled `mongodb` driver, separate from connect-mongo's copy above).**
-     The entire data layer's ODM — every model and query in `server/models`/
-     `server/src` sits on top of it. An 8→9 major deserves its own
-     dedicated PR with deliberate regression testing against this repo's
-     actual query patterns (schema options, populate chains, middleware
-     hooks), not a drive-by bump alongside unrelated audit cleanup; not
-     attempted here.
-  Acceptance: each cluster triaged and fixed independently (its own PR
-  per the project's one-item-per-PR norm is reasonable here even though
-  they share one backlog line) — the OTel bump verified against a local
-  trace/metric export if this sandbox can reach an OTel collector, or
-  documented as unverifiable and leaned on CI/staging otherwise; the
-  connect-mongo bump ships with the now-required `mongodb` peer dependency
-  declared explicitly; the mongoose bump gets its own regression pass over
-  `server/models` and any query builder helpers; `cd server && npm audit`
-  clean once all three land.
+  than rushed into one PR.** Three clusters; split into their own items below
+  so each can land as its own PR per the project's one-item-per-PR norm.
+  Cluster 2 (connect-mongo) is done; OpenTelemetry and mongoose remain.
+
+- [x] **Cluster 2: `connect-mongo` `^5.1.0` → `6.0.0` (1 critical, plus the
+  `mongodb` critical finding nested under it).** Done in #137: bumped
+  `connect-mongo` to `6.0.0` and added an explicit `mongodb` dependency
+  (`^7.10.1`, past every known advisory) to satisfy its new peer
+  requirement (`peerDependencies: { mongodb: ">=5.0.0" }`), which
+  `server/package.json` didn't declare before. The call site —
+  `src/server.ts`'s single `MongoStore.create({ mongoUrl, collectionName,
+  ttl })` — is unaffected; those three options are stable across
+  connect-mongo's 5.x/6.x majors. `npm ls` confirms `connect-mongo` now
+  resolves its own `mongodb@7.10.1` deduped against the new top-level
+  dependency, with no peer warnings.
+  **Does not** touch mongoose's own nested `mongodb` copy
+  (`node_modules/mongoose/node_modules/mongodb`, resolved at `6.20.0`,
+  itself still inside the advisory range) — fixing that needs mongoose's
+  own major bump, cluster 3 below, left for its own PR as planned.
+  `cd server && npm audit` confirms `connect-mongo` itself is now clean
+  (35 findings remain, down from 36 — the `mongodb` finding itself stays
+  open only because of the mongoose-nested copy).
+  Regression coverage in `server/__tests__/serverAuditConnectMongoFix.test.js`
+  (declared/resolved version floors for both packages, plus a guard that
+  `MongoStore.create` is still present on the resolved module). The server
+  suite could not be run in the sandbox that did this work — same
+  `mongodb-memory-server`/`fastdl.mongodb.org` network-block noted on every
+  prior audit item (#124/#126/#128/#130/#132/#135/#136); reproduced it
+  again here on this unrelated, pre-existing `health.test.js` too, to
+  confirm it's the sandbox and not this change. Verified instead via:
+  `npx jest --config server/jest.config.js --listTests` (all 43 suites
+  including the new one still discovered), `cd server && npm run build`
+  (clean `tsc` compile), `npm ls connect-mongo mongodb mongoose` (expected
+  tree, no peer warnings), and the new test file's assertions run directly
+  under plain `node` (outside Jest, to sidestep the Mongo block) against
+  the actual resolved `node_modules`. Lean on CI for the full Jest
+  confirmation. A cloud-environment change to allow `fastdl.mongodb.org`
+  was proposed to fix this recurring blocker properly but needs a human to
+  approve it (none was present on this autonomous run) — worth accepting
+  next time it's offered, or adding from environment settings directly, so
+  future cycles stop hitting this.
+
+- [ ] **Cluster 1: OpenTelemetry (the bulk of the 36 — 1 high + most of the
+  29 moderate findings).** Both of `server/`'s direct OTel deps need a
+  major bump to clear their chain: `@opentelemetry/auto-instrumentations-node`
+  `^0.67.2` → `0.85.0`, and `@opentelemetry/sdk-node` (and everything
+  that resolves through it — `core`, `resources`, `sdk-metrics`,
+  `sdk-trace-node`, every `exporter-*`/`otlp-*`/`instrumentation-*`
+  sub-package) → `0.303.0`. This is observability infrastructure
+  (`OBSERVABILITY.md`), initialized once at process start and never
+  exercised by the Jest suite at all (no test spins up real tracing),
+  so a breaking change here wouldn't fail CI — it would only surface
+  live, in production traces silently going missing. Needs someone to
+  read the `0.67→0.85`/`<0.219→0.303` migration notes against this
+  repo's actual `server/src/tracing.ts`-equivalent setup before
+  bumping, not just run `npm audit fix --force` and hope.
+  Acceptance: verified against a local trace/metric export if a sandbox
+  can reach an OTel collector, or documented as unverifiable and leaned on
+  CI/staging otherwise; `cd server && npm audit` shows this cluster's
+  findings cleared.
+
+- [ ] **Cluster 3: `mongoose` `^8.11.0` → `9.14.2` (the other critical —
+  its own bundled `mongodb` driver, separate from connect-mongo's copy
+  fixed in #137).** The entire data layer's ODM — every model and query in
+  `server/models`/`server/src` sits on top of it. An 8→9 major deserves its
+  own dedicated PR with deliberate regression testing against this repo's
+  actual query patterns (schema options, populate chains, middleware
+  hooks), not a drive-by bump alongside unrelated audit cleanup; not
+  attempted here. This is also the fix for the `mongodb` audit finding
+  cluster 2 left open (mongoose's nested copy, resolved at `6.20.0`).
+  Acceptance: a regression pass over `server/models` and any query builder
+  helpers; `cd server && npm audit` clean (0 findings) once this and
+  cluster 1 both land.
