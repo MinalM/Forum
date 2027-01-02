@@ -37,7 +37,7 @@ export const initTelemetry = () => {
 
     sdk = new NodeSDK({
         traceExporter,
-        metricReader,
+        metricReaders: [metricReader],
         instrumentations: [
             getNodeAutoInstrumentations({
                 '@opentelemetry/instrumentation-fs': {

@@ -545,24 +545,44 @@ one PR covering all three plus the prerender item above (also a
   next time it's offered, or adding from environment settings directly, so
   future cycles stop hitting this.
 
-- [ ] **Cluster 1: OpenTelemetry (the bulk of the 36 — 1 high + most of the
-  29 moderate findings).** Both of `server/`'s direct OTel deps need a
-  major bump to clear their chain: `@opentelemetry/auto-instrumentations-node`
-  `^0.67.2` → `0.85.0`, and `@opentelemetry/sdk-node` (and everything
-  that resolves through it — `core`, `resources`, `sdk-metrics`,
-  `sdk-trace-node`, every `exporter-*`/`otlp-*`/`instrumentation-*`
-  sub-package) → `0.303.0`. This is observability infrastructure
-  (`OBSERVABILITY.md`), initialized once at process start and never
-  exercised by the Jest suite at all (no test spins up real tracing),
-  so a breaking change here wouldn't fail CI — it would only surface
-  live, in production traces silently going missing. Needs someone to
-  read the `0.67→0.85`/`<0.219→0.303` migration notes against this
-  repo's actual `server/src/tracing.ts`-equivalent setup before
-  bumping, not just run `npm audit fix --force` and hope.
-  Acceptance: verified against a local trace/metric export if a sandbox
-  can reach an OTel collector, or documented as unverifiable and leaned on
-  CI/staging otherwise; `cd server && npm audit` shows this cluster's
-  findings cleared.
+- [x] **Cluster 1: OpenTelemetry (the bulk of the 36 — 1 high + most of the
+  29 moderate findings).** Done in #138: bumped the two direct deps -
+  `@opentelemetry/auto-instrumentations-node` `^0.67.2` → `^0.85.0` and
+  `@opentelemetry/sdk-node` `^0.208.0` → `^0.303.0` - which forced a
+  compatible matrix for the rest: `api` → `^1.10.0`, `core`/`resources`/
+  `sdk-metrics` → `^3.2.0`, `instrumentation` → `^0.303.0`,
+  `instrumentation-winston` → `^0.72.0`, both `exporter-*-otlp-http`
+  packages → `^0.303.0`. `sdk-node@0.303.0` no longer depends on
+  `@opentelemetry/sdk-trace-node` (folded internally into a new
+  `@opentelemetry/sdk-trace`); that package was never imported directly
+  in `src/` - only a top-level override - so it was dropped from
+  `package.json` rather than forced into an incompatible peer range
+  (`sdk-trace-node@2.x` requires `api <1.10.0`). `tsc` caught one real
+  breaking change - `NodeSDKConfiguration` renamed `metricReader`
+  (singular) to `metricReaders` (array) - fixed in
+  `server/src/instrumentation/otel.ts`. Every other API the call sites
+  (`instrumentation/otel.ts`, `metrics.ts`, `routes/otel-diagnostics.ts`)
+  use is unchanged across these majors. Clears all 33 OTel findings;
+  `cd server && npm audit` now shows only the pre-existing mongoose/
+  mongodb critical findings (cluster 3, separate item below).
+  Regression coverage in `server/__tests__/serverAuditOtelFix.test.js`
+  (package.json/package-lock.json version assertions plus a call-site
+  API-shape guard, same pattern as `serverAuditConnectMongoFix.test.js`).
+  **Not verified against a live OTLP collector** - the SDK is never
+  started under `NODE_ENV=test` (no suite spins up real tracing) - this
+  is a dependency/version-resolution fix with no test-visible
+  behavioural surface. The Jest suite itself could not be run in this
+  sandbox - same `mongodb-memory-server`/`fastdl.mongodb.org`
+  network-block noted on every prior audit item
+  (#124/#126/#128/#130/#132/#135/#136/#137); reproduced on `health.test.js`,
+  a file this PR doesn't touch, to confirm it's the sandbox and not a
+  regression. Verified instead via `npx jest --listTests` (all 43 suites
+  discovered), `cd server && npm run build` (clean `tsc` compile),
+  `npm ls @opentelemetry/api` (no peer warnings), and the new test's
+  assertions run directly under plain `node` against the actual resolved
+  `node_modules`/`package-lock.json`. Lean on CI for the full Jest
+  confirmation and on staging/production traces to confirm live export
+  still works.
 
 - [ ] **Cluster 3: `mongoose` `^8.11.0` → `9.14.2` (the other critical —
   its own bundled `mongodb` driver, separate from connect-mongo's copy
