@@ -121,27 +121,24 @@ const PostSchema = new mongoose.Schema({
 });
 
 // Create post slug from the title
-PostSchema.pre('save', function(next) {
+PostSchema.pre('save', function() {
   this.slug = this.title
     .toLowerCase()
     .replace(/[^a-zA-Z0-9]/g, '-')
     .replace(/-+/g, '-')
     .replace(/-$/, '') + '-' + Date.now().toString().slice(-6);
-  next();
 });
 
 // Cascade delete comments when a post is deleted
-PostSchema.pre('deleteOne', { document: true, query: false }, async function(next) {
+PostSchema.pre('deleteOne', { document: true, query: false }, async function() {
   await this.model('Comment').deleteMany({ post: this._id });
-  next();
 });
 
-PostSchema.pre('findOneAndDelete', async function(next) {
+PostSchema.pre('findOneAndDelete', async function() {
   const doc = await this.model.findOne(this.getFilter());
   if (doc) {
     await doc.model('Comment').deleteMany({ post: doc._id });
   }
-  next();
 });
 
 // Reverse populate with comments
